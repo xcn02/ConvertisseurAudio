@@ -19,6 +19,27 @@ class MainActivity : Activity() {
     private lateinit var screenFrame: LinearLayout
     private var headerRow: LinearLayout? = null
     private var page = "converter"
+    private val library by lazy { LibraryMeta(this) }
+    private var favoritesOnly=false
+    private var folderFilter: String?=null
+    private fun editNote(file:AudioStorage.Recording) {
+        val entry=library.get(file.key)
+        val input=field(entry.note,"Note").apply { setSingleLine(false); minLines=5; gravity=Gravity.TOP }
+        android.app.AlertDialog.Builder(this).setTitle("Notes · ${file.title}").setView(input).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer") { _,_ -> library.put(file.key,library.get(file.key).copy(note=input.text.toString())) }.show()
+    }
+    private fun toggleFavorite(file:AudioStorage.Recording) { val entry=library.get(file.key); library.put(file.key,entry.copy(favorite=!entry.favorite)); if(page=="files") showFiles() else Toast.makeText(this,if(entry.favorite) "Favori retiré" else "Favori ajouté",Toast.LENGTH_SHORT).show() }
+    private fun assignFolder(file:AudioStorage.Recording) {
+        val entry=library.get(file.key); val input=field(entry.folder,"Ex. Projets/Réunion")
+        android.app.AlertDialog.Builder(this).setTitle("Dossier de classement").setMessage("Utilise / pour les sous-dossiers. Vide = racine.").setView(input).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer") { _,_ -> library.put(file.key,library.get(file.key).copy(folder=input.text.toString().trim().split('/').map { it.trim() }.filter { it.isNotEmpty() && it!="." && it!=".." }.joinToString("/"))); if(page=="files") showFiles() }.show()
+    }
+    private fun chooseSort() {
+        val labels=arrayOf("Date décroissante","Date croissante","Nom A–Z","Nom Z–A","Durée décroissante","Durée croissante","Taille décroissante","Taille croissante")
+        android.app.AlertDialog.Builder(this).setTitle("Trier").setSingleChoiceItems(labels,prefs.getInt("library_sort",0).coerceIn(0,7)) { d,i -> prefs.edit().putInt("library_sort",i).apply(); d.dismiss(); showFiles() }.show()
+    }
+    private fun chooseFolder() {
+        val options=listOf("Tous les dossiers", "Racine")+library.folders().flatMap { path -> val parts=path.split('/'); parts.indices.map { parts.take(it+1).joinToString("/") } }.distinct().sorted()
+        android.app.AlertDialog.Builder(this).setTitle("Dossiers").setItems(options.toTypedArray()) { _,i -> folderFilter=when(i) { 0->null; 1->""; else->options[i] }; showFiles() }.show()
+    }
     private var player: MediaPlayer? = null
     private var activeFile: String? = null
     private fun releasePlayer() {
@@ -208,7 +229,7 @@ class MainActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
     override fun onBackPressed() {
-        when (page) { "converter" -> super.onBackPressed(); "settings" -> renderConverter(); "audio" -> leaveRecorder(); "audio_settings" -> showAudio(); "voice_settings" -> showAudioSettings(); "files" -> { if(selectionMode) { selectionMode=false; selected.clear(); showFiles(); return }; selected.clear(); if(trashMode) { trashMode=false; showFiles() } else showAudio() }; "player" -> showFiles(); else -> renderConverter() }
+        when (page) { "converter" -> super.onBackPressed(); "settings" -> renderConverter(); "audio" -> leaveRecorder(); "audio_settings" -> showAudio(); "voice_settings" -> showAudioSettings(); "files" -> { if(selectionMode) { selectionMode=false; selected.clear(); showFiles(); return }; selected.clear(); if(trashMode) { trashMode=false; showFiles() } else showAudio() }; "player" -> showFiles(); "trim", "treatment" -> { editingFile?.let { showPlayer(it) } ?: showFiles() }; else -> renderConverter() }
     }
     private fun applyPrivacy() {
         if (prefs.getBoolean("secure_screen", false)) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -235,10 +256,10 @@ class MainActivity : Activity() {
     }
     private fun screen(title: String, subtitle: String? = null) {
         val scroll = ScrollView(this).apply { isFillViewport = true }
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(20)); if(page in listOf("audio","files","player","audio_settings","voice_settings")) setBackgroundColor(if(dark) 0xff191919.toInt() else 0xffF8F9FB.toInt()) }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(20)); if(page in listOf("audio","files","player","audio_settings","voice_settings","trim","treatment")) setBackgroundColor(if(dark) 0xff191919.toInt() else 0xffF8F9FB.toInt()) }
         scroll.addView(root)
         headerRow=null
-        screenFrame=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; if(page in listOf("audio","files","player","audio_settings","voice_settings")) setBackgroundColor(if(dark) 0xff191919.toInt() else 0xffF8F9FB.toInt()); addView(scroll,LinearLayout.LayoutParams(-1,0,1f)) }
+        screenFrame=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; if(page in listOf("audio","files","player","audio_settings","voice_settings","trim","treatment")) setBackgroundColor(if(dark) 0xff191919.toInt() else 0xffF8F9FB.toInt()); addView(scroll,LinearLayout.LayoutParams(-1,0,1f)) }
         setContentView(screenFrame)
         root.addView(text(title, 28f, true))
         if (subtitle != null) root.addView(text(subtitle, 13f))
@@ -450,6 +471,7 @@ class MainActivity : Activity() {
         navigationSetting("Double appui Volume − (enregistreur affiché)", "volume_action", listOf("Désactivé", "Arrêter et sauvegarder", "Arrêter, sauvegarder et quitter"), listOf("off", "stop", "stop_exit"))
         root.addView(text("La fermeture intervient après la sauvegarde. Les touches restent normales hors enregistrement.", 13f))
         heading("Stockage")
+        controls(button("Sauvegarder les métadonnées") { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="application/json"; putExtra(Intent.EXTRA_TITLE,"convertisseur-metadonnees.json") },103) },button("Restaurer les métadonnées") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="application/json" },104) })
         root.addView(text(if (Build.VERSION.SDK_INT >= 29) "Nouveaux enregistrements : Music/Convertisseur/Recordings. Un seul original, accessible dans le gestionnaire de fichiers." else "Stockage interne sur Android 8 et 9 ; export manuel disponible.", 14f))
         heading("Règles de connexion")
         rule("Jack : débranchement", "jack_off", "pause")
@@ -521,30 +543,38 @@ class MainActivity : Activity() {
         }.setNegativeButton("Annuler",null).show()
     }
     private fun combinedTreatment(file:AudioStorage.Recording) {
-        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
-        val noise=CheckBox(this).apply { text="RNNoise"; isChecked=true }; panel.addView(noise)
-        val strength=SeekBar(this).apply { max=100; progress=65 }; panel.addView(strength)
-        val eq=CheckBox(this).apply { text="Clarté vocale"; isChecked=true }; panel.addView(eq)
-        val gain=CheckBox(this).apply { text="Gain automatique doux" }; panel.addView(gain)
-        val rumble=CheckBox(this).apply { text="Atténuer les grondements" }; panel.addView(rumble)
-        android.app.AlertDialog.Builder(this).setTitle("Traitement combiné").setView(panel).setNegativeButton("Annuler",null).setPositiveButton("Préécouter") { _,_ -> processFile(file,VoiceProfile(0,if(eq.isChecked) 35 else 0,gain.isChecked,rumble.isChecked),if(noise.isChecked) strength.progress else null) }.show()
+        editingFile=file; page="treatment"; screen("Améliorer l’audio")
+        audioHeader("Améliorer",{showPlayer(file)},"✓","Préécouter") { }
+        val noise=CheckBox(this).apply { text="RNNoise"; isChecked=prefs.getBoolean("post_rn",true) }; root.addView(noise)
+        val strength=SeekBar(this).apply { max=100; progress=prefs.getInt("post_strength",65) }; root.addView(strength)
+        val eq=CheckBox(this).apply { text="Clarté vocale"; isChecked=prefs.getBoolean("post_eq",true) }; root.addView(eq)
+        val clarity=SeekBar(this).apply { max=100; progress=prefs.getInt("post_clarity",35) }; root.addView(clarity)
+        val gain=CheckBox(this).apply { text="Gain automatique doux"; isChecked=prefs.getBoolean("post_gain",false) }; root.addView(gain)
+        val rumble=CheckBox(this).apply { text="Atténuer les grondements"; isChecked=prefs.getBoolean("post_rumble",false) }; root.addView(rumble)
+        val apply={ prefs.edit().putBoolean("post_rn",noise.isChecked).putInt("post_strength",strength.progress).putBoolean("post_eq",eq.isChecked).putInt("post_clarity",clarity.progress).putBoolean("post_gain",gain.isChecked).putBoolean("post_rumble",rumble.isChecked).apply(); processFile(file,VoiceProfile(0,if(eq.isChecked) clarity.progress else 0,gain.isChecked,rumble.isChecked),if(noise.isChecked) strength.progress else null) }
+        headerRow?.getChildAt((headerRow?.childCount ?: 1)-1)?.setOnClickListener { apply() }
+        root.addView(button("Préécouter") { apply() })
     }
+    private var editingFile:AudioStorage.Recording?=null
     private fun trimFile(file:AudioStorage.Recording) {
-        val m=mediaFor(file) ?: return; if(m.isPlaying) m.pause()
+        val m=mediaFor(file) ?: return
+        editingFile=file; page="trim"; screen("Raccourcir l’enregistrement")
         val duration=m.duration.coerceAtLeast(1)
-        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
-        val wave=WaveformView(this); panel.addView(wave); wave.playback(emptyList(),duration,m.currentPosition) { m.seekTo(it) }
+        var from:Int?=null; var to:Int?=null; var remove=false; var modeChosen=false
+        fun save() { val a=from; val b=to; if(a==null || b==null || b<=a || !modeChosen) { Toast.makeText(this,"Choisis une section et une action",Toast.LENGTH_SHORT).show(); return }; if(remove && a==0 && b==duration) return; processFile(file,VoiceProfile(0,0,false,false),null,a.toLong()..b.toLong(),remove) }
+        audioHeader("Raccourcir",{showPlayer(file)},"✓","Valider") { save() }
+        val time=text("",42f).apply { gravity=Gravity.CENTER }; root.addView(time)
+        root.addView(text(formatTime(duration.toLong()),14f).apply { gravity=Gravity.CENTER })
+        val wave=WaveformView(this); root.addView(wave); wave.playback(emptyList(),duration,m.currentPosition) { m.seekTo(it) }; wave.markers(Markers.read(this,file.key))
         Thread { val peaks=AudioStorage.decodePeaks(this,file); runOnUiThread { if(player===m && wave.isAttachedToWindow) wave.playback(peaks,duration,m.currentPosition) { m.seekTo(it) } } }.start()
-        val fromLabel=text("",14f); val toLabel=text("",14f); panel.addView(fromLabel)
-        val from=SeekBar(this).apply { max=duration-1 }; panel.addView(from); panel.addView(toLabel)
-        val to=SeekBar(this).apply { max=duration; progress=duration }; panel.addView(to)
-        fun refresh() { fromLabel.text="Début : ${formatTime(from.progress.toLong())}"; toLabel.text="Fin : ${formatTime(to.progress.toLong())}"; wave.selection(from.progress,to.progress) }
-        val listener=object:SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar:SeekBar?,value:Int,user:Boolean) { if(user) { if(bar===from && value>=to.progress) to.progress=(value+1).coerceAtMost(duration); if(bar===to && value<=from.progress) { if(value==0) to.progress=1; from.progress=(to.progress-1).coerceAtLeast(0) }; val pos=if(bar===from) from.progress else to.progress; m.seekTo(pos); wave.position(pos) }; refresh() }
-            override fun onStartTrackingTouch(bar:SeekBar?) {} ; override fun onStopTrackingTouch(bar:SeekBar?) {}
-        }; from.setOnSeekBarChangeListener(listener); to.setOnSeekBarChangeListener(listener); refresh()
-        val dialog=android.app.AlertDialog.Builder(this).setTitle("Raccourcir").setView(panel).setNegativeButton("Annuler",null).setPositiveButton("Garder la sélection") { _,_ -> processFile(file,VoiceProfile(0,0,false,false),null,from.progress.toLong()..to.progress.toLong(),false) }.setNeutralButton("Retirer la sélection",null).create()
-        dialog.setOnShowListener { dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener { if(from.progress==0 && to.progress==duration) { Toast.makeText(this,"Sélectionne une partie du fichier",Toast.LENGTH_SHORT).show() } else { dialog.dismiss(); processFile(file,VoiceProfile(0,0,false,false),null,from.progress.toLong()..to.progress.toLong(),true) } } }; dialog.show()
+        val label=text("Sélectionne le début",14f); root.addView(label)
+        fun refresh() { val a=from; val b=to; wave.selection(a?:-1,b?:a?:-1); label.text=if(a==null) "Sélectionne le début" else if(b==null) "Début : ${formatTime(a.toLong())}" else "${formatTime(a.toLong())} — ${formatTime(b.toLong())}"+(if(modeChosen) if(remove) " · Supprimer" else " · Conserver" else "") }
+        controls(button("Commencer le découpage") { from=m.currentPosition; to=null; modeChosen=false; refresh() },button("Terminer le découpage") { val a=from; if(a!=null && m.currentPosition>a) { to=m.currentPosition; modeChosen=false; refresh() } })
+        Markers.read(this,file.key).forEachIndexed { i,ms -> root.addView(button("${shortTime(ms.toLong())} · ${Markers.name(this,file.key,ms,"Marqueur ${i+1}")}") { m.seekTo(ms) }) }
+        bottomSpace()
+        val play=primary("▶") { if(m.isPlaying) m.pause() else m.start() }
+        screenFrame.addView(controlRow(button("Supprimer") { remove=true; modeChosen=true; refresh() },play,button("Raccourcir") { remove=false; modeChosen=true; refresh() }))
+        uiHandler.post(object:Runnable { override fun run() { if(page!="trim" || player!==m || !wave.isAttachedToWindow) return; val pos=m.currentPosition; time.text=formatTime(pos.toLong()); wave.position(pos); showGlyph(play,if(m.isPlaying) "Ⅱ" else "▶"); uiHandler.postDelayed(this,40) } })
     }
     private fun processFile(file:AudioStorage.Recording,profile:VoiceProfile,neural:Int?,range:LongRange?=null,remove:Boolean=false) {
         player?.runCatching { if(isPlaying) pause() }
@@ -555,12 +585,12 @@ class MainActivity : Activity() {
             val result=runCatching { VoiceFileProcessor.process(app,file,profile,bitrate,neural,range,remove) { value -> if(value!=last) { last=value; runOnUiThread { if(progress.isShowing) progress.progress=value } } } }
             runOnUiThread {
                 if(isFinishing || isDestroyed || !progress.isShowing) { result.getOrNull()?.delete(); return@runOnUiThread }
-                progress.dismiss(); result.onSuccess { previewProcessed(file,it,if(range==null) "traité" else "montage") }.onFailure { android.app.AlertDialog.Builder(this).setTitle("Traitement impossible").setMessage(it.localizedMessage ?: "Erreur audio").setPositiveButton("OK",null).show() }
+                progress.dismiss(); result.onSuccess { previewProcessed(file,it,if(range==null) "traité" else "montage",range,remove) }.onFailure { android.app.AlertDialog.Builder(this).setTitle("Traitement impossible").setMessage(it.localizedMessage ?: "Erreur audio").setPositiveButton("OK",null).show() }
             }
         },"voice-file")
         progress.setButton(android.content.DialogInterface.BUTTON_NEGATIVE,"Annuler") { _,_ -> worker.interrupt() }; progress.show(); worker.start()
     }
-    private fun previewProcessed(file:AudioStorage.Recording,temp:File,suffix:String="traité") {
+    private fun previewProcessed(file:AudioStorage.Recording,temp:File,suffix:String="traité",range:LongRange?=null,remove:Boolean=false) {
         var preview:MediaPlayer?=null
         var position=if(suffix=="traité") player?.currentPosition ?: 0 else 0
         var current=""
@@ -582,7 +612,7 @@ class MainActivity : Activity() {
         var keep=false
         val dialog=android.app.AlertDialog.Builder(this).setTitle("Préécoute").setView(panel).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer une copie") { _,_ ->
             keep=true; val app=applicationContext
-            Thread({ val result=runCatching { VoiceFileProcessor.saveCopy(app,temp,file.name,suffix) }; temp.delete(); runOnUiThread { if(!isFinishing && !isDestroyed) { Toast.makeText(this,if(result.isSuccess) "Version traitée enregistrée" else "Échec de la sauvegarde",Toast.LENGTH_LONG).show(); if(result.isSuccess) showFiles() } } },"voice-copy").start()
+            Thread({ val result=runCatching { val key=VoiceFileProcessor.saveCopy(app,temp,file.name,suffix); Markers.copyEdited(app,file.key,key,range,remove); LibraryMeta(app).use { db -> db.put(key,db.get(file.key)) } }; temp.delete(); runOnUiThread { if(!isFinishing && !isDestroyed) { Toast.makeText(this,if(result.isSuccess) "Version traitée enregistrée" else "Échec de la sauvegarde",Toast.LENGTH_LONG).show(); if(result.isSuccess) showFiles() } } },"voice-copy").start()
         }.create()
         dialog.setOnDismissListener { preview?.release(); preview=null; if(!keep) temp.delete() }; dialog.show()
     }
@@ -649,9 +679,19 @@ class MainActivity : Activity() {
         if(files.any { it.key==activeFile }) releasePlayer()
         val permanent = trashMode && !restore
         fun applyAction() {
-            val failures=files.count { f -> !runCatching { if(permanent) f.delete(this) else f.trash(this,!restore) }.getOrDefault(false) }
+            val succeeded=files.filter { f -> runCatching { if(permanent) f.delete(this) else f.trash(this,!restore) }.getOrDefault(false) }
+            val failures=files.size-succeeded.size
+            if(permanent) succeeded.forEach { library.remove(it.key) }
             Toast.makeText(this,if(failures>0) "$failures opération(s) impossible(s)" else if(restore) "Fichiers restaurés" else if(permanent) "Fichiers supprimés" else "Déplacé dans la corbeille",Toast.LENGTH_SHORT).show()
             selectionMode=false; selected.clear(); showFiles()
+            if(!permanent && !restore && succeeded.any { it.uri!=null }) {
+                val keys=succeeded.map { it.key }.toSet()
+                
+                val undo=button("Déplacé dans la corbeille · Annuler") {
+                    val trashed=AudioStorage.list(this,true).filter { it.key in keys }
+                    trashed.forEach { runCatching { it.trash(this,false) } }; showFiles()
+                }; screenFrame.addView(undo); uiHandler.postDelayed({ (undo.parent as? android.view.ViewGroup)?.removeView(undo) },7000)
+            }
         }
         if(permanent) android.app.AlertDialog.Builder(this).setTitle("Supprimer définitivement ?").setMessage("${files.size} fichier(s)").setNegativeButton("Annuler",null).setPositiveButton("Supprimer") { _,_ -> applyAction() }.show() else applyAction()
     }
@@ -659,7 +699,11 @@ class MainActivity : Activity() {
         uiHandler.removeCallbacks(meterTick); waveform=null
         page = "files"; screen(if(trashMode) "Corbeille" else "Enregistrements")
         val allFiles = runCatching { AudioStorage.list(this,trashMode) }.getOrElse { root.addView(text("Bibliothèque inaccessible")); return }
-        val files=if(fileQuery.isBlank() || trashMode) allFiles else allFiles.filter { it.title.contains(fileQuery,true) }
+        val filtered=if(trashMode) allFiles else allFiles.filter { f ->
+            val meta=library.get(f.key); val folder=folderFilter
+            (fileQuery.isBlank() || f.title.contains(fileQuery,true)) && (!favoritesOnly || meta.favorite) && (folder==null || meta.folder==folder || (folder.isNotEmpty() && meta.folder.startsWith("$folder/")))
+        }
+        val files=when(prefs.getInt("library_sort",0)) { 1->filtered.sortedBy { it.modified }; 2->filtered.sortedBy { it.title.lowercase(Locale.ROOT) }; 3->filtered.sortedByDescending { it.title.lowercase(Locale.ROOT) }; 4->filtered.sortedByDescending { durationOf(it) }; 5->filtered.sortedBy { durationOf(it) }; 6->filtered.sortedByDescending { it.size }; 7->filtered.sortedBy { it.size }; else->filtered.sortedByDescending { it.modified } }
         audioHeader(if(selectionMode) "${selected.size} sélectionné(s)" else if(trashMode) "Corbeille" else "Enregistrements", {onBackPressed()}, if(selectionMode) (if(selected.size==files.size && files.isNotEmpty()) "☑" else "☐") else if(trashMode) "⋮" else "♲", if(selectionMode) "Tout sélectionner ou désélectionner" else if(trashMode) "Sélectionner" else "Corbeille") {
             if(selectionMode) { if(selected.size==files.size) selected.clear() else selected.addAll(files.map { it.key }); showFiles() }
             else if(trashMode) { selectionMode=true; showFiles() } else { selected.clear(); trashMode=true; showFiles() }
@@ -668,18 +712,20 @@ class MainActivity : Activity() {
             val header=requireNotNull(headerRow)
             header.addView(iconButton("Rechercher","Rechercher") { val query=field(fileQuery,"Nom du fichier"); android.app.AlertDialog.Builder(this).setTitle("Rechercher").setView(query).setNeutralButton("Effacer") { _,_ -> fileQuery=""; showFiles() }.setNegativeButton("Annuler",null).setPositiveButton("Rechercher") { _,_ -> fileQuery=query.text.toString().trim(); showFiles() }.show() },header.childCount-1,LinearLayout.LayoutParams(dp(48),dp(48)))
             if(fileQuery.isNotBlank()) root.addView(text("Recherche : $fileQuery",13f))
+            controls(button("Trier") { chooseSort() },button(if(favoritesOnly) "★ Favoris" else "☆ Tous") { favoritesOnly=!favoritesOnly; showFiles() })
+            controls(button(folderFilter ?: "Dossiers") { chooseFolder() },button("Importer") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type="audio/*"; addCategory(Intent.CATEGORY_OPENABLE) },102) })
         }
         if(files.isEmpty()) root.addView(text("Aucun fichier."))
         val dates=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
         files.forEach { file ->
             val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(0,dp(7),0,dp(7)) }
             val toggle={ selectionMode=true; if(!selected.add(file.key)) selected.remove(file.key); showFiles() }
-            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; addView(text(file.title.replace('_',' '),16f,false).apply { setTextColor(if(activeFile==file.key) accent else colors[0]); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }); addView(text("${shortTime(durationOf(file))} · ${dates.format(java.util.Date(file.modified))}",12f)); setOnClickListener { if(selectionMode || trashMode) toggle() else showPlayer(file) }; setOnLongClickListener { toggle(); true } }
+            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; addView(text((if(library.get(file.key).favorite) "★ " else "")+file.title.replace('_',' '),16f,false).apply { setTextColor(if(activeFile==file.key) accent else colors[0]); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }); addView(text("${shortTime(durationOf(file))} · ${dates.format(java.util.Date(file.modified))}",12f)); setOnClickListener { if(selectionMode || trashMode) toggle() else showPlayer(file) }; setOnLongClickListener { toggle(); true } }
             row.addView(details,LinearLayout.LayoutParams(0,-2,1f))
             if(!trashMode && !selectionMode) row.addView(iconButton(if(activeFile==file.key && player?.isPlaying==true) "Ⅱ" else "▶","Lecture rapide") { val m=mediaFor(file); if(m!=null) { if(m.isPlaying) m.pause() else m.start(); showFiles() } },LinearLayout.LayoutParams(dp(48),dp(48)))
             if(selectionMode) row.addView(CheckBox(this).apply { isChecked=file.key in selected; setOnClickListener { toggle() } })
             else if(trashMode) row.addView(iconButton("↶","Restaurer") { fileAction(listOf(file),true) })
-            else row.addView(iconButton("⋮","Actions") { android.app.AlertDialog.Builder(this).setItems(arrayOf("Partager","Mettre à la corbeille")) { _,i -> if(i==0) shareFiles(listOf(file)) else fileAction(listOf(file)) }.show() },LinearLayout.LayoutParams(dp(44),dp(44)))
+            else row.addView(iconButton("⋮","Actions") { android.app.AlertDialog.Builder(this).setItems(arrayOf("Partager","Mettre à la corbeille","Favori","Dossier","Notes")) { _,i -> when(i) { 0->shareFiles(listOf(file)); 1->fileAction(listOf(file)); 2->toggleFavorite(file); 3->assignFolder(file); 4->editNote(file) } }.show() },LinearLayout.LayoutParams(dp(44),dp(44)))
             root.addView(row)
             if(!trashMode && activeFile==file.key && !selectionMode) {
                 val m=player!!; val bar=SeekBar(this).apply { max=m.duration.coerceAtLeast(1); progress=m.currentPosition; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(b:SeekBar?,v:Int,user:Boolean){ if(user && player===m) m.seekTo(v) }; override fun onStartTrackingTouch(b:SeekBar?){}; override fun onStopTrackingTouch(b:SeekBar?){} }) }; root.addView(bar)
@@ -698,9 +744,9 @@ class MainActivity : Activity() {
     private fun showPlayer(file: AudioStorage.Recording) {
         page = "player"; screen(file.title)
         audioHeader(file.title,{showFiles()},"⋮","Actions") {
-            android.app.AlertDialog.Builder(this).setItems(arrayOf("Renommer","Partager","Supprimer","Améliorer l’audio","Raccourcir")) { _,i -> when(i) {
+            android.app.AlertDialog.Builder(this).setItems(arrayOf("Renommer","Partager","Supprimer","Améliorer l’audio","Raccourcir","Favori","Dossier","Notes")) { _,i -> when(i) {
                 0 -> { val input=field(file.title); android.app.AlertDialog.Builder(this).setTitle("Renommer").setView(input).setNegativeButton("Annuler",null).setPositiveButton("OK") { _,_ -> releasePlayer(); if(file.rename(this,input.text.toString().trim())) showFiles() }.show() }
-                1 -> shareFiles(listOf(file)); 2 -> fileAction(listOf(file)); 3 -> improveFile(file); 4 -> trimFile(file)
+                1 -> shareFiles(listOf(file)); 2 -> fileAction(listOf(file)); 3 -> improveFile(file); 4 -> trimFile(file); 5 -> toggleFavorite(file); 6 -> assignFolder(file); 7 -> editNote(file)
             } }.show()
         }
         val media=mediaFor(file) ?: run { root.addView(text("Lecture impossible")); return }
@@ -758,6 +804,21 @@ class MainActivity : Activity() {
     @Deprecated("Document export result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if(requestCode in 103..104 && resultCode==RESULT_OK) {
+            val uri=data?.data ?: return
+            Thread {
+                val result=runCatching {
+                    if(requestCode==103) requireNotNull(contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(MetadataBackup.export(this)) }
+                    else requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { MetadataBackup.restore(this,it.readText()) }
+                }
+                runOnUiThread { Toast.makeText(this,if(result.isSuccess) "Métadonnées ${if(requestCode==103) "sauvegardées" else "restaurées"}" else "Erreur : ${result.exceptionOrNull()?.localizedMessage}",Toast.LENGTH_LONG).show() }
+            }.start(); return
+        }
+        if(requestCode==102 && resultCode==RESULT_OK) {
+            val uri=data?.data ?: return
+            Thread { val result=runCatching { AudioStorage.importAudio(applicationContext,uri) }; runOnUiThread { if(!isFinishing && !isDestroyed) { Toast.makeText(this,if(result.isSuccess) "Audio importé" else "Import impossible : ${result.exceptionOrNull()?.localizedMessage}",Toast.LENGTH_LONG).show(); showFiles() } } }.start()
+            return
+        }
         if (requestCode == 101 && resultCode == RESULT_OK) {
             val src = pendingExport; val uri = data?.data
             if (src != null && uri != null) {

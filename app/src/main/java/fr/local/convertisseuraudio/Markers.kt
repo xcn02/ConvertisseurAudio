@@ -8,6 +8,21 @@ internal object Markers {
     fun name(c:Context,key:String,ms:Int,default:String):String = prefs(c).getString("marker-name:$key:$ms",default) ?: default
     fun rename(c:Context,key:String,ms:Int,name:String) { prefs(c).edit().putString("marker-name:$key:$ms",name).apply() }
     fun remove(c:Context,key:String,ms:Int) { write(c,key,read(c,key)-ms); prefs(c).edit().remove("marker-name:$key:$ms").apply() }
+    fun copyEdited(c:Context,old:String,new:String,range:LongRange?,remove:Boolean) {
+        val mapped=read(c,old).mapNotNull { ms ->
+            val t=ms.toLong()
+            val target=when {
+                range==null -> t
+                !remove && t>=range.first && t<range.last -> t-range.first
+                remove && t<range.first -> t
+                remove && t>=range.last -> t-(range.last-range.first)
+                else -> null
+            }
+            target?.let { ms to it.toInt() }
+        }
+        write(c,new,mapped.map { it.second })
+        mapped.forEach { (oldMs,newMs) -> prefs(c).getString("marker-name:$old:$oldMs",null)?.let { rename(c,new,newMs,it) } }
+    }
     fun move(c:Context,old:String,new:String) {
         if(old==new) return
         val p=prefs(c); val e=p.edit(); val marks=read(c,old)

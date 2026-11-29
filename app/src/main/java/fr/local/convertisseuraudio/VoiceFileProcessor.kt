@@ -81,7 +81,7 @@ internal object VoiceFileProcessor {
         }
     }
     /** Explicitly creates a new recording; never overwrites the source. */
-    fun saveCopy(context:Context, temp:File, name:String, suffix:String="traité") {
+    fun saveCopy(context:Context, temp:File, name:String, suffix:String="traité"):String {
         val title=name.removeSuffix(".m4a")+" - $suffix "+UUID.randomUUID().toString().take(6)+".m4a"
         if(Build.VERSION.SDK_INT>=29) {
             val uri=AudioStorage.create(context,title)
@@ -90,10 +90,12 @@ internal object VoiceFileProcessor {
                 stream.use { out -> temp.inputStream().use { it.copyTo(out) } }
                 check(context.contentResolver.update(uri,ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING,0) },null,null)>0) { "Publication impossible" }
             } catch(e:Exception) { runCatching { context.contentResolver.delete(uri,null,null) }; throw e }
+            return uri.toString()
         } else {
             val dest=File(RecorderService.folder(context),title)
             check(dest.createNewFile()) { "Nom de fichier déjà utilisé" }
             try { temp.inputStream().use { input -> dest.outputStream().use { output -> input.copyTo(output) } } } catch(e:Exception) { dest.delete(); throw e }
+            return dest.absolutePath
         }
     }
 }

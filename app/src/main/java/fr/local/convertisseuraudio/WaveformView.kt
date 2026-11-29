@@ -31,6 +31,8 @@ class WaveformView(context: Context): View(context) {
         selected?.let { range ->
             val left=(center+(range.first-current)/msPerPixel).coerceIn(0f,width.toFloat()); val right=(center+(range.last-current)/msPerPixel).coerceIn(0f,width.toFloat())
             paint.color=Color.argb(45,100,145,210); c.drawRect(left,height*.19f,right,height*.91f,paint)
+            paint.color=if(dark) Color.WHITE else Color.DKGRAY; paint.strokeWidth=1.5f*density
+            for(bound in listOf(range.first,range.last).distinct()) { val x=center+(bound-current)/msPerPixel; if(x in 0f..width.toFloat()) { c.drawLine(x,height*.19f,x,height*.91f,paint); c.drawCircle(x,mid,3*density,paint) } }
         }
         val columns = (width/step).toInt()
         for(i in 0..columns) {
@@ -61,7 +63,7 @@ class WaveformView(context: Context): View(context) {
         }
     }
     private var selected:IntRange?=null
-    fun selection(from:Int,to:Int) { selected=from..to; invalidate() }
+    fun selection(from:Int,to:Int) { selected=if(from<0 || to<0) null else from..to; invalidate() }
     private var marks:List<Int> = emptyList()
     fun markers(values:List<Int>) { marks=values.toList(); invalidate() }
     private var lastX=0f
