@@ -424,7 +424,7 @@ class MainActivity : Activity() {
         bar.addView(iconButton("✓","Sauvegarder") { val n=name.text.toString().trim(); if(n.isBlank() || n.contains('/') || n.contains('\\')) { name.error="Nom invalide"; return@iconButton }; val i=Intent(this,RecorderService::class.java).setAction(RecorderService.ACTION_STOP).putExtra("name",n); startService(i); dialog.dismiss(); showSettings() },LinearLayout.LayoutParams(dp(48),dp(48)))
         panel.addView(bar); panel.addView(text("Nom du fichier",12f)); panel.addView(name); panel.addView(iconButton("Reprendre l’enregistrement","Reprendre") { dialog.dismiss(); sendAction(RecorderService.ACTION_RESUME) })
         savePanel = dialog; dialog.setOnDismissListener { savePanel = null }
-        dialog.setContentView(ScrollView(this).apply { isFillViewport=false; addView(panel) }); dialog.window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setLayout(-1,-2); setGravity(Gravity.BOTTOM) }; dialog.show(); dialog.window?.setLayout(-1,if(labels.size>9) (resources.displayMetrics.heightPixels*.72f).toInt() else -2)
+        dialog.setContentView(ScrollView(this).apply { isFillViewport=false; addView(panel) }); dialog.window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setLayout(-1,-2); setGravity(Gravity.BOTTOM) }; dialog.show(); dialog.window?.setLayout(-1,-2)
     }
     private fun controlRow(vararg views: View): LinearLayout = LinearLayout(this).apply {
         orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER
