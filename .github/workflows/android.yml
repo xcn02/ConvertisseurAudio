@@ -25,8 +25,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Fetch pinned Sherpa Android runtime
-        run: bash scripts/fetch-sherpa.sh
       - name: Build release
         run: gradle --no-daemon :app:assembleRelease
       - name: Sign APK
@@ -41,12 +39,12 @@ jobs:
           mkdir -p signed
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD --out signed/Convertisseur-v0.12.2-arm64.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify --verbose signed/Convertisseur-v0.12.2-arm64.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD --out signed/Convertisseur-v0.11.1-arm64.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --verbose signed/Convertisseur-v0.11.1-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Convertisseur-v0.12.2-arm64-${{ github.run_number }}
-          path: signed/Convertisseur-v0.12.2-arm64.apk
+          name: Convertisseur-v0.11.1-arm64-${{ github.run_number }}
+          path: signed/Convertisseur-v0.11.1-arm64.apk
           if-no-files-found: error
       - name: Cleanup
         if: ${{ always() }}
