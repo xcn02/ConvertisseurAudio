@@ -51,12 +51,21 @@ object AudioStorage {
                 putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,arrayOf("Music/Convertisseur/Recordings/",if(trashed) "1" else "0"))
                 putInt(MediaStore.QUERY_ARG_MATCH_TRASHED,MediaStore.MATCH_INCLUDE)
             },null) else context.contentResolver.query(collection,projection,"relative_path = ? AND is_pending = 0",arrayOf(if(trashed) "Music/Convertisseur/Trash/" else "Music/Convertisseur/Recordings/"),null)
-            query?.use { c ->
+            requireNotNull(query) { "Bibliothèque MediaStore inaccessible" }.use { c ->
                 while (c.moveToNext()) items.add(Recording(c.getString(1), c.getLong(2), c.getLong(3) * 1000L, ContentUris.withAppendedId(collection, c.getLong(0))))
             }
         }
         (if(trashed) File(context.filesDir,"audio-trash") else RecorderService.folder(context)).listFiles()?.filter { it.extension.lowercase() in setOf("m4a","mp3","wav","ogg","flac","aac","opus","amr","mp4","3gp") }?.forEach { items.add(Recording(it.name, it.length(), it.lastModified(), file = it)) }
         return items.sortedByDescending { it.modified }
+    }
+    fun unindexed(context: Context): List<String> {
+        val known = (list(context) + list(context, true)).map { it.name.lowercase(java.util.Locale.ROOT) }.toSet()
+        val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Convertisseur/Recordings")
+        return dir.listFiles()?.filter {
+            it.isFile && it.length() > 0 &&
+                it.extension.lowercase() in setOf("m4a","mp3","wav","ogg","flac","aac","opus","amr","mp4","3gp") &&
+                it.name.lowercase(java.util.Locale.ROOT) !in known && !it.name.startsWith(".")
+        }?.map { it.absolutePath }.orEmpty()
     }
     fun importAudio(context:Context, uri:android.net.Uri) {
         val resolver=context.contentResolver

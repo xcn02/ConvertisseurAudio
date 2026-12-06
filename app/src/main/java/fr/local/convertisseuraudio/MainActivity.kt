@@ -218,11 +218,15 @@ class MainActivity : Activity() {
         registerLocal(Intent.ACTION_SCREEN_OFF, privacyReceiver)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 22)
+        if (getDatabasePath("library.db").exists()) DurableMetadata.changed(this)
+        else DurableMetadata.recoverIfMissing(this) {
+            runOnUiThread { if (page == "files" && !isDestroyed) showFiles() }
+        }
         renderConverter()
     }
     override fun onStart() { super.onStart(); if (page == "audio") { uiHandler.removeCallbacks(meterTick); uiHandler.post(meterTick) } }
     override fun onPause() { flushNote(); super.onPause() }
-    override fun onStop() { player?.let { m -> activeFile?.let { key -> runCatching { prefs.edit().putInt("position:$key",m.currentPosition).apply() } } }; lastVolumePress = 0L; consumeVolumeUp = false; uiHandler.removeCallbacks(meterTick); super.onStop() }
+    override fun onStop() { player?.let { m -> activeFile?.let { key -> runCatching { val pos=m.currentPosition; if(prefs.getInt("position:$key",0)!=pos){prefs.edit().putInt("position:$key",pos).apply(); DurableMetadata.changed(this)} } } }; lastVolumePress = 0L; consumeVolumeUp = false; uiHandler.removeCallbacks(meterTick); super.onStop() }
     override fun onResume() {
         super.onResume()
         if (privacyPending) {
@@ -243,7 +247,7 @@ class MainActivity : Activity() {
             dialog.show(); dialog.window?.setLayout(-1, -1)
         }
     }
-    override fun onDestroy() { clearNoteEditor(); savePanel?.dismiss(); privacyPanel?.dismiss(); runCatching { unregisterReceiver(receiver) }; runCatching { unregisterReceiver(privacyReceiver) }; releasePlayer(); uiHandler.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onDestroy() { whisperCancel?.set(true); transcriptDialog?.dismiss(); clearNoteEditor(); savePanel?.dismiss(); privacyPanel?.dismiss(); runCatching { unregisterReceiver(receiver) }; runCatching { unregisterReceiver(privacyReceiver) }; releasePlayer(); uiHandler.removeCallbacksAndMessages(null); super.onDestroy() }
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val choice = prefs.getString("volume_action", "off")
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_UP && consumeVolumeUp) { consumeVolumeUp = false; return true }
@@ -263,7 +267,7 @@ class MainActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
     override fun onBackPressed() {
-        when (page) { "converter" -> super.onBackPressed(); "settings" -> renderConverter(); "audio" -> leaveRecorder(); "audio_settings" -> showAudio(); "voice_settings" -> showAudioSettings(); "files" -> { if(selectionMode) { selectionMode=false; selected.clear(); showFiles(); return }; selected.clear(); if(trashMode) { trashMode=false; showFiles() } else showAudio() }; "player" -> showFiles(); "trim", "treatment" -> { editingFile?.let { showPlayer(it) } ?: showFiles() }; else -> renderConverter() }
+        when (page) { "converter" -> super.onBackPressed(); "settings" -> renderConverter(); "audio" -> leaveRecorder(); "audio_settings" -> showAudio(); "voice_settings", "whisper_settings" -> showAudioSettings(); "files" -> { if(selectionMode) { selectionMode=false; selected.clear(); showFiles(); return }; selected.clear(); if(trashMode) { trashMode=false; showFiles() } else showAudio() }; "player" -> showFiles(); "trim", "treatment" -> { editingFile?.let { showPlayer(it) } ?: showFiles() }; else -> renderConverter() }
     }
     private fun applyPrivacy() {
         if (prefs.getBoolean("secure_screen", false)) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -289,12 +293,12 @@ class MainActivity : Activity() {
         setText(value); setSingleLine(true); setSelectAllOnFocus(true); this.hint = hint
     }
     private fun screen(title: String, subtitle: String? = null) {
-        clearNoteEditor()
+        clearNoteEditor(); transcriptDialog?.dismiss(); transcriptTick=null
         val scroll = ScrollView(this).apply { isFillViewport = true }
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(20)); if(page in listOf("audio","files","player","audio_settings","voice_settings","trim","treatment")) setBackgroundColor(if(dark) 0xff191919.toInt() else 0xffF8F9FB.toInt()) }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(20)); if(page in listOf("audio","files","player","audio_settings","voice_settings","trim","treatment","whisper_settings")) setBackgroundColor(if(dark) 0xff191919.toInt() else 0xffF8F9FB.toInt()) }
         scroll.addView(root)
         headerRow=null
-        screenFrame=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; isFocusableInTouchMode=true; if(page in listOf("audio","files","player","audio_settings","voice_settings","trim","treatment")) setBackgroundColor(if(dark) 0xff191919.toInt() else 0xffF8F9FB.toInt()); addView(scroll,LinearLayout.LayoutParams(-1,0,1f)) }
+        screenFrame=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; isFocusableInTouchMode=true; if(page in listOf("audio","files","player","audio_settings","voice_settings","trim","treatment","whisper_settings")) setBackgroundColor(if(dark) 0xff191919.toInt() else 0xffF8F9FB.toInt()); addView(scroll,LinearLayout.LayoutParams(-1,0,1f)) }
         setContentView(screenFrame)
         screenFrame.requestFocus()
         root.addView(text(title, 28f, true))
@@ -448,7 +452,7 @@ class MainActivity : Activity() {
         waveform = WaveformView(this).also { root.addView(it, LinearLayout.LayoutParams(-1,-2)) }
         bottomSpace(); space(24)
         val row = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER }
-        row.addView(iconButton("☷","Fichiers") { showFiles() },LinearLayout.LayoutParams(0,dp(52),1f))
+        row.addView(iconButton("☷","Fichiers") { showFiles(); discoverAudio() },LinearLayout.LayoutParams(0,dp(52),1f))
         liveMarkerButton=iconButton("Marqueur","Ajouter un marqueur") { sendAction(RecorderService.ACTION_MARK) }.also { row.addView(it,LinearLayout.LayoutParams(0,dp(52),1f)) }
         startButton=primary("●") { if(RecorderService.state=="idle") startRecording() else sendAction(RecorderService.ACTION_STOP) }.also { row.addView(it,LinearLayout.LayoutParams(dp(76),dp(76)).apply { marginStart=dp(12); marginEnd=dp(12) }) }
         pauseButton=iconButton("Ⅱ","Pause ou reprise") { sendAction(if(RecorderService.state=="paused") RecorderService.ACTION_RESUME else RecorderService.ACTION_PAUSE) }.also { row.addView(it,LinearLayout.LayoutParams(0,dp(52),1f)) }
@@ -506,7 +510,11 @@ class MainActivity : Activity() {
         navigationSetting("Comportement à l’extinction de l’écran", "lock_action", listOf("Conserver l’écran actuel", "Confidentialité au retour", "Arrêter, sauvegarder et revenir au convertisseur", "Arrêter, sauvegarder et quitter"), listOf("stay", "privacy", "stop_home", "stop_exit"))
         navigationSetting("Double appui Volume − (enregistreur affiché)", "volume_action", listOf("Désactivé", "Arrêter et sauvegarder", "Arrêter, sauvegarder et quitter"), listOf("off", "stop", "stop_exit"))
         root.addView(text("La fermeture intervient après la sauvegarde. Les touches restent normales hors enregistrement.", 13f))
+        heading("Transcription")
+        root.addView(button("Transcription · moteurs et langue") { showWhisperSettings() })
         heading("Stockage")
+        root.addView(button(if(DurableMetadata.enabled(this)) "Dossier de métadonnées · configuré" else "Configurer la sauvegarde durable") { chooseMetadataFolder() })
+        if(Build.VERSION.SDK_INT>=29) root.addView(button("Autoriser la détection des audios existants") { val permission=if(Build.VERSION.SDK_INT>=33)Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE; if(checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(permission),23) else Toast.makeText(this,"Accès audio autorisé",Toast.LENGTH_SHORT).show() })
         controls(button("Sauvegarder les métadonnées") { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="application/json"; putExtra(Intent.EXTRA_TITLE,"convertisseur-metadonnees.json") },103) },button("Restaurer les métadonnées") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="application/json" },104) })
         root.addView(text(if (Build.VERSION.SDK_INT >= 29) "Nouveaux enregistrements : Music/Convertisseur/Recordings. Un seul original, accessible dans le gestionnaire de fichiers." else "Stockage interne sur Android 8 et 9 ; export manuel disponible.", 14f))
         heading("Règles de connexion")
@@ -652,7 +660,7 @@ class MainActivity : Activity() {
         dialog.show()
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             preview?.let { if(it.isPlaying) it.pause() }
-            val suggestion=runCatching { RecordingNames.copySuggestion(this,file.title) }.getOrElse { Toast.makeText(this,"Bibliothèque inaccessible",Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+            val suggestion=runCatching { RecordingNames.copySuggestion(this,file.title,suffix) }.getOrElse { Toast.makeText(this,"Bibliothèque inaccessible",Toast.LENGTH_SHORT).show(); return@setOnClickListener }
             val naming=android.app.Dialog(this)
             val sheet=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(16),dp(20),dp(24)); background=android.graphics.drawable.GradientDrawable().apply { setColor(surface); cornerRadius=dp(24).toFloat() } }
             val bar=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
@@ -720,6 +728,7 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 23 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) { discoverAudio(); if (page == "files" && !selectionMode) showFiles() }
         if (requestCode in listOf(17,18) && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startRecording()
     }
     private fun sendAction(action: String) {
@@ -751,7 +760,7 @@ class MainActivity : Activity() {
         fun applyAction() {
             val succeeded=files.filter { f -> runCatching { if(permanent) f.delete(this) else f.trash(this,!restore) }.getOrDefault(false) }
             val failures=files.size-succeeded.size
-            if(permanent) succeeded.forEach { library.remove(it.key) }
+            if(permanent) succeeded.forEach { DurableMetadata.forget(this,it); library.remove(it.key) }; if(succeeded.isNotEmpty()) DurableMetadata.changed(this)
             Toast.makeText(this,if(failures>0) "$failures opération(s) impossible(s)" else if(restore) "Fichiers restaurés" else if(permanent) "Fichiers supprimés" else "Déplacé dans la corbeille",Toast.LENGTH_SHORT).show()
             selectionMode=false; selected.clear(); showFiles()
             if(!permanent && !restore && succeeded.any { it.uri!=null }) {
@@ -759,7 +768,7 @@ class MainActivity : Activity() {
                 
                 val undo=button("Déplacé dans la corbeille · Annuler") {
                     val trashed=AudioStorage.list(this,true).filter { it.key in keys }
-                    trashed.forEach { runCatching { it.trash(this,false) } }; showFiles()
+                    trashed.forEach { runCatching { it.trash(this,false) } }; DurableMetadata.changed(this); showFiles()
                 }; screenFrame.addView(undo); uiHandler.postDelayed({ (undo.parent as? android.view.ViewGroup)?.removeView(undo) },7000)
             }
         }
@@ -814,9 +823,9 @@ class MainActivity : Activity() {
     private fun showPlayer(file: AudioStorage.Recording) {
         page = "player"; screen(file.title)
         audioHeader(file.title,{showFiles()},"⋮","Actions") {
-            android.app.AlertDialog.Builder(this).setItems(arrayOf("Renommer","Partager","Supprimer","Améliorer l’audio","Raccourcir","Favori","Dossier","Notes")) { _,i -> when(i) {
-                0 -> { flushNote(); val input=field(file.title); android.app.AlertDialog.Builder(this).setTitle("Renommer").setView(input).setNegativeButton("Annuler",null).setPositiveButton("OK") { _,_ -> releasePlayer(); if(file.rename(this,input.text.toString().trim())) showFiles() }.show() }
-                1 -> shareFiles(listOf(file)); 2 -> fileAction(listOf(file)); 3 -> improveFile(file); 4 -> trimFile(file); 5 -> toggleFavorite(file); 6 -> assignFolder(file); 7 -> noteToggle?.invoke()
+            android.app.AlertDialog.Builder(this).setItems(arrayOf("Renommer","Partager","Supprimer","Améliorer l’audio","Raccourcir","Favori","Dossier","Notes","Transcription")) { _,i -> when(i) {
+                0 -> { flushNote(); val input=field(file.title); android.app.AlertDialog.Builder(this).setTitle("Renommer").setView(input).setNegativeButton("Annuler",null).setPositiveButton("OK") { _,_ -> releasePlayer(); if(file.rename(this,input.text.toString().trim())) { DurableMetadata.forget(this,file); DurableMetadata.changed(this); showFiles() } }.show() }
+                1 -> shareFiles(listOf(file)); 2 -> fileAction(listOf(file)); 3 -> improveFile(file); 4 -> trimFile(file); 5 -> toggleFavorite(file); 6 -> assignFolder(file); 7 -> noteToggle?.invoke(); 8 -> mediaFor(file)?.let { showTranscript(file, it) }
             } }.show()
         }
         val media=mediaFor(file) ?: run { root.addView(text("Lecture impossible")); return }
@@ -868,13 +877,553 @@ class MainActivity : Activity() {
         screenFrame.addView(controlRow(labeledControl("Marqueur","Marqueur") { Markers.write(this,file.key,Markers.read(this,file.key)+media.currentPosition); refreshMarkers() },speedButton,labeledControl("Raccourcir","Raccourcir") { trimFile(file) },labeledControl("Améliorer","Améliorer") { improveFile(file) },labeledControl("Partager","Partager") { shareFiles(listOf(file)) }),LinearLayout.LayoutParams(-1,-2))
         uiHandler.post(object : Runnable { override fun run() {
             if (player !== media || page != "player" || !wave.isAttachedToWindow) return
-            showGlyph(play,if(media.isPlaying) "Ⅱ" else "▶"); play.contentDescription=if(media.isPlaying) "Pause" else "Lecture"; val current = media.currentPosition; time.text = formatTime(current.toLong()); seek.progress = current; wave.position(current); uiHandler.postDelayed(this, 40)
+            showGlyph(play,if(media.isPlaying) "Ⅱ" else "▶"); play.contentDescription=if(media.isPlaying) "Pause" else "Lecture"; val current = media.currentPosition; time.text = formatTime(current.toLong()); seek.progress = current; wave.position(current); transcriptTick?.invoke(current); uiHandler.postDelayed(this, 40)
         } })
     }
+    private var whisperCancel: java.util.concurrent.atomic.AtomicBoolean? = null
+    private var transcriptTick: ((Int) -> Unit)? = null
+    private var transcriptDialog: android.app.Dialog? = null
+    private var pendingTranscriptExport: String? = null
+    private fun showWhisperSettings() {
+        page = "whisper_settings"
+        screen("Transcription", "Moteurs locaux prioritaires, puis services en ligne facultatifs")
+        audioHeader("Transcription", { showAudioSettings() }, "", "", {})
+        heading("Whisper · hors ligne")
+        root.addView(text("Aucun audio envoyé sur Internet. Silero VAD (~1 Mo) est téléchargé avec le premier modèle.", 14f))
+        val selectedModel = prefs.getString("whisper_model", "base")
+        WhisperModels.models.forEach { m ->
+            val installed = WhisperModels.installed(this, m)
+            val row = card()
+            row.addView(text("${m.label} · ${m.mb} Mo", 16f, true))
+            row.addView(text(if (installed) if (m.id == selectedModel) "Installé · sélectionné" else "Installé" else "Non téléchargé", 13f))
+            row.addView(button(if (installed) "Utiliser ce modèle" else "Télécharger") {
+                if (installed) {
+                    prefs.edit().putString("whisper_model", m.id).apply()
+                    showWhisperSettings()
+                } else {
+                    downloadWhisper(m)
+                }
+            })
+            if (installed) {
+                row.addView(button("Supprimer le modèle") {
+                    if (WhisperModels.busy.get()) return@button
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Supprimer ${m.id} ?")
+                        .setMessage("Les transcriptions existantes seront conservées.")
+                        .setNegativeButton("Annuler", null)
+                        .setPositiveButton("Supprimer") { _, _ ->
+                            WhisperModels.file(this, m).delete()
+                            showWhisperSettings()
+                        }
+                        .show()
+                })
+            }
+            cardAdd(row)
+        }
+        heading("Sherpa-ONNX · hors ligne")
+        root.addView(text("Zipformer français · environ 130 Mo. Horodatage par passage, fin estimée. Modèle expérimental.", 14f))
+        root.addView(button(if (SherpaTranscriber.installed(this)) "Supprimer le modèle Sherpa" else "Télécharger Sherpa français") {
+            if (WhisperModels.busy.get()) return@button
+            if (SherpaTranscriber.installed(this)) {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Supprimer le modèle ?")
+                    .setMessage("Les transcriptions restent disponibles.")
+                    .setNegativeButton("Annuler", null)
+                    .setPositiveButton("Supprimer") { _, _ ->
+                        SherpaTranscriber.remove(this)
+                        showWhisperSettings()
+                    }
+                    .show()
+            } else {
+                val app = applicationContext
+                whisperJob("Téléchargement de Sherpa…", { stop, update ->
+                    SherpaTranscriber.download(app, stop, update)
+                }) { r ->
+                    r.onSuccess { showWhisperSettings() }.onFailure { showWhisperError(it) }
+                }
+            }
+        })
+        heading("Services en ligne · facultatifs")
+        root.addView(text("Les audios ne sont envoyés qu’après confirmation. Utilise uniquement une clé associée à un projet gratuit si tu souhaites éviter des frais. L’application ne peut pas vérifier la facturation du compte.", 14f))
+        for ((provider, label) in listOf("groq" to "Groq · Large V3 / Turbo", "gemini" to "Gemini · Transcribe")) {
+            val configured = CloudKeys.get(this, provider) != null
+            root.addView(button("$label · ${if (configured) "clé configurée" else "configurer"}") {
+                editCloudKey(provider, label)
+            })
+            if (provider == "gemini" && configured) {
+                root.addView(button("Vérifier l’accès à Gemini (sans audio)") {
+                    val key = CloudKeys.get(this, "gemini") ?: return@button
+                    var model = ""
+                    whisperJob("Vérification de Gemini…", { stop, update ->
+                        model = CloudTranscriber.testGemini(key, stop)
+                        update(100)
+                    }) { r ->
+                        r.onSuccess {
+                            android.app.AlertDialog.Builder(this)
+                                .setTitle("Accès au modèle confirmé")
+                                .setMessage("$model : le modèle est accessible. Aucun audio envoyé. Ce test ne garantit ni la transcription ni la gratuité du compte.")
+                                .setPositiveButton("OK", null)
+                                .show()
+                        }.onFailure { showWhisperError(it) }
+                    }
+                })
+            }
+        }
+        heading("Langue")
+        val lang = spinner(listOf("Automatique", "Français"), if (prefs.getString("whisper_lang", "fr") == "fr") 1 else 0)
+        root.addView(lang)
+        lang.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                prefs.edit().putString("whisper_lang", if (position == 1) "fr" else "auto").apply()
+            }
+        }
+        root.addView(text("Small est plus précis, mais peut être lent ou manquer de mémoire sur certains appareils. Base est conseillé pour commencer.", 13f))
+    }
+    private fun whisperJob(
+        message: String,
+        work: (java.util.concurrent.atomic.AtomicBoolean, (Int) -> Unit) -> Unit,
+        done: (Result<Unit>) -> Unit
+    ) {
+        if (!WhisperModels.busy.compareAndSet(false, true)) {
+            Toast.makeText(this, "Une opération de transcription est déjà en cours", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
+        whisperCancel = cancel
+        val dialog = android.app.ProgressDialog(this).apply {
+            setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL)
+            max = 100
+            setMessage(message)
+            setCancelable(false)
+            setButton(DialogInterface.BUTTON_NEGATIVE, "Annuler") { _, _ -> cancel.set(true) }
+        }
+        dialog.show()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            var last = -1
+            val result = runCatching {
+                work(cancel) { p ->
+                    if (p != last) {
+                        last = p
+                        runOnUiThread { if (!isDestroyed && dialog.isShowing) dialog.progress = p }
+                    }
+                }
+            }
+            WhisperModels.busy.set(false)
+            runOnUiThread {
+                if (whisperCancel === cancel) whisperCancel = null
+                if (!isDestroyed && !isFinishing) {
+                    dialog.dismiss()
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (!cancel.get()) done(result)
+                }
+            }
+        }, "whisper-worker").start()
+    }
+    private fun downloadWhisper(model: WhisperModels.Model) {
+        val app = applicationContext
+        whisperJob("Téléchargement de ${model.id}…", { stop, update ->
+            if (!WhisperModels.installed(app, WhisperModels.vad)) {
+                WhisperModels.download(app, WhisperModels.vad, stop) { update(it / 10) }
+            }
+            WhisperModels.download(app, model, stop) { update(10 + it * 90 / 100) }
+        }) { result ->
+            result.onSuccess {
+                prefs.edit().putString("whisper_model", model.id).apply()
+                showWhisperSettings()
+            }.onFailure { showWhisperError(it) }
+        }
+    }
+    private fun showWhisperError(error: Throwable) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Transcription")
+            .setMessage(error.localizedMessage ?: error.javaClass.simpleName)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+    private fun editCloudKey(provider: String, label: String) {
+        val input = field("", "Nouvelle clé API").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(label)
+            .setMessage("La clé est chiffrée avec Android Keystore. Elle n’est pas incluse dans les sauvegardes. Une clé vide supprime la configuration.")
+            .setView(input)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Enregistrer", null)
+            .create()
+        dialog.show()
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            runCatching { CloudKeys.put(this, provider, input.text.toString().trim()) }
+                .onSuccess {
+                    dialog.dismiss()
+                    showWhisperSettings()
+                }
+                .onFailure { showWhisperError(it) }
+        }
+    }
+    private fun startTranscription(file: AudioStorage.Recording) {
+        transcriptDialog?.dismiss()
+        val installed = WhisperModels.models.filter { WhisperModels.installed(this, it) }
+        val engines = mutableListOf<Pair<String, String>>()
+        installed.forEach { engines.add("local:${it.id}" to "Whisper ${it.label} · local") }
+        if (SherpaTranscriber.installed(this)) engines.add("sherpa" to "Sherpa français · local")
+        if (CloudKeys.get(this, "groq") != null) {
+            engines.add("whisper-large-v3" to "Groq Large V3 · en ligne")
+            engines.add("whisper-large-v3-turbo" to "Groq Turbo · en ligne")
+        }
+        if (CloudKeys.get(this, "gemini") != null) {
+            engines.add("gemini-3.5-transcribe" to "Gemini Transcribe · en ligne")
+        }
+        if (engines.isEmpty()) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Aucun moteur configuré")
+                .setMessage("Télécharge un modèle local ou configure une clé API.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Réglages") { _, _ -> showWhisperSettings() }
+                .show()
+            return
+        }
+        val preferred = "local:${prefs.getString("whisper_model", "base")}"
+        var choice = engines.indexOfFirst { it.first == preferred }.coerceAtLeast(0)
+        fun launch(id: String, label: String, key: String?) {
+            flushNote()
+            player?.runCatching { if (isPlaying) pause() }
+            val app = applicationContext
+            val lang = prefs.getString("whisper_lang", "fr") ?: "fr"
+            whisperJob("Transcription · $label…", { stop, update ->
+                val t = when {
+                    id.startsWith("local:") -> WhisperTranscriber.transcribe(
+                        app,
+                        file,
+                        installed.first { it.id == id.substringAfter(':') },
+                        lang,
+                        stop,
+                        update
+                    )
+                    id == "sherpa" -> SherpaTranscriber.transcribe(app, file, stop, update)
+                    else -> CloudTranscriber.transcribe(app, file, id, lang, requireNotNull(key), stop, update)
+                }
+                if (!stop.get()) LibraryMeta(app).use { it.addTranscript(file, t) }
+            }) { r ->
+                r.onSuccess {
+                    if (page != "player" || activeFile != file.key) showPlayer(file)
+                    mediaFor(file)?.let { showTranscript(file, it) }
+                }.onFailure { showWhisperError(it) }
+            }
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Transcrire l’intégralité de l’audio")
+            .setSingleChoiceItems(engines.map { it.second }.toTypedArray(), choice) { _, i -> choice = i }
+            .setNeutralButton("Réglages") { _, _ -> showWhisperSettings() }
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Continuer") { _, _ ->
+                val (id, label) = engines[choice]
+                if (id.startsWith("local:") || id == "sherpa") {
+                    launch(id, label, null)
+                } else {
+                    val provider = if (id.startsWith("whisper-")) "groq" else "gemini"
+                    val key = CloudKeys.get(this, provider)
+                    if (key == null) {
+                        showWhisperSettings()
+                        return@setPositiveButton
+                    }
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Autoriser l’envoi à ${if (provider == "groq") "Groq" else "Google"} ?")
+                        .setMessage(
+                            "L’intégralité de cet audio sera transmise en blocs. Le prestataire traite les données selon ses propres conditions. " +
+                                (if (provider == "gemini") "Google reçoit des fichiers temporaires ; leur suppression est demandée après chaque bloc. " else "") +
+                                "Vérifie que le projet API est gratuit ; des frais sont possibles si la facturation est active. Aucun autre service ne sera utilisé automatiquement."
+                        )
+                        .setNegativeButton("Annuler", null)
+                        .setPositiveButton("Envoyer et transcrire") { _, _ -> launch(id, label, key) }
+                        .show()
+                }
+            }
+            .show()
+    }
+    private fun showTranscript(file: AudioStorage.Recording, media: MediaPlayer) {
+        transcriptDialog?.dismiss()
+        flushNote()
+        val loaded = runCatching { library.transcript(file) }
+        if (loaded.isFailure) {
+            showWhisperError(IllegalStateException("Transcription illisible : les données sont conservées."))
+            return
+        }
+        var transcript = loaded.getOrNull()
+        val dialog = android.app.Dialog(this, if (dark) R.style.AppThemeDark else R.style.AppTheme)
+        transcriptDialog = dialog
+        val frame = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setBackgroundColor(if (dark) 0xff191919.toInt() else 0xffF8F9FB.toInt())
+        }
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(iconButton("‹", "Fermer la transcription") { dialog.dismiss() }, LinearLayout.LayoutParams(dp(44), dp(48)))
+        header.addView(text("Transcription", 20f, true), LinearLayout.LayoutParams(0, -2, 1f))
+        frame.addView(header)
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        frame.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
+        val playback = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val play = iconButton(if (media.isPlaying) "Ⅱ" else "▶", "Lecture / pause") {
+            if (media.isPlaying) media.pause() else media.start()
+        }
+        val position = text(formatTime(media.currentPosition.toLong()), 14f)
+        playback.addView(play, LinearLayout.LayoutParams(dp(56), dp(48)))
+        playback.addView(position, LinearLayout.LayoutParams(0, -2, 1f))
+        playback.addView(button("Fermer") { dialog.dismiss() })
+        frame.addView(playback)
+        dialog.setContentView(frame)
+        dialog.setOnDismissListener {
+            if (transcriptDialog === dialog) {
+                transcriptDialog = null
+                transcriptTick = null
+            }
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.show()
+        dialog.window?.setLayout(-1, -1)
+        fun tick(pos: Int) {
+            position.text = formatTime(pos.toLong())
+            showGlyph(play, if (media.isPlaying) "Ⅱ" else "▶")
+        }
+        transcriptTick = { pos -> tick(pos) }
+        if (transcript == null) {
+            panel.gravity = Gravity.CENTER_VERTICAL
+            panel.addView(text("Aucune transcription enregistrée pour cet audio.", 15f))
+            panel.addView(button("Transcrire") { startTranscription(file) })
+            panel.addView(button("Réglages des moteurs") { dialog.dismiss(); showWhisperSettings() })
+            return
+        }
+        panel.addView(text("${transcript!!.model} · ${transcript!!.language} · ${transcript!!.segments.size} passages", 13f))
+        if (transcript!!.segments.any { it.uncertain }) {
+            panel.addView(text("⚠ Passages à vérifier : appui long pour corriger.", 13f))
+        }
+        if (transcript!!.history.isNotEmpty()) {
+            panel.addView(button("Versions · ${transcript!!.history.size + 1}") {
+                val current = transcript!!
+                val versions = listOf(current.copy(history = emptyList())) + current.history
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Choisir une transcription")
+                    .setItems(versions.mapIndexed { i, t -> "${i + 1}. ${t.model} · ${t.segments.size} passages" }.toTypedArray()) { _, i ->
+                        library.saveTranscript(file, versions[i].copy(history = versions.filterIndexed { j, _ -> j != i }))
+                        showTranscript(file, media)
+                    }
+                    .show()
+            })
+        }
+        val search = field("", "Rechercher dans la transcription").apply { setSelectAllOnFocus(false) }
+        panel.addView(search)
+        val modes = spinner(listOf("Horodatée", "Texte intégral"))
+        panel.addView(modes)
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            setOnTouchListener { v, e ->
+                v.parent?.requestDisallowInterceptTouchEvent(e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_CANCEL)
+                false
+            }
+        }
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(rows)
+        panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val nav = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        val label = text("", 12f)
+        var pageNo = 0
+        val perPage = 60
+        var active = -1
+        var lastFollow = -1
+        var filtered = listOf<Int>()
+        val views = mutableMapOf<Int, TextView>()
+        fun persist(t: Transcript) {
+            library.saveTranscript(file, t)
+            transcript = t
+        }
+        fun render() {
+            val t = transcript!!
+            val q = search.text.toString().trim()
+            filtered = t.segments.indices.filter { t.segments[it].text.contains(q, true) }
+            val maxPage = ((filtered.size - 1).coerceAtLeast(0)) / perPage
+            pageNo = pageNo.coerceIn(0, maxPage)
+            label.text = "${pageNo + 1}/${maxPage + 1} · ${filtered.size}"
+            views.clear()
+            rows.removeAllViews()
+            if (filtered.isEmpty()) {
+                rows.addView(text(if (q.isEmpty()) "Aucune parole détectée" else "Aucun résultat", 14f))
+                return
+            }
+            if (modes.selectedItemPosition == 1) {
+                rows.addView(text(filtered.drop(pageNo * perPage).take(perPage).joinToString(" ") { t.segments[it].text }, 15f))
+                return
+            }
+            filtered.drop(pageNo * perPage).take(perPage).forEach { i ->
+                val s = t.segments[i]
+                val line = text("${Transcript.stamp(s.start).substringBeforeLast('.')}  ${if (s.uncertain) "⚠ " else ""}${s.text}", 15f).apply {
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    setTextColor(if (i == active) accent else colors[0])
+                    setBackgroundColor(if (i == active) surface else android.graphics.Color.TRANSPARENT)
+                    setOnClickListener { media.seekTo(s.start.coerceIn(0, media.duration.toLong()).toInt()) }
+                    setOnLongClickListener {
+                        val input = field(s.text).apply { setSingleLine(false); minLines = 3 }
+                        android.app.AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Corriger le passage")
+                            .setView(input)
+                            .setNegativeButton("Annuler", null)
+                            .setPositiveButton("Enregistrer") { _, _ ->
+                                val old = transcript!!
+                                persist(old.copy(segments = old.segments.mapIndexed { j, x ->
+                                    if (j == i) x.copy(text = input.text.toString(), uncertain = false) else x
+                                }))
+                                render()
+                            }
+                            .show()
+                        true
+                    }
+                }
+                views[i] = line
+                rows.addView(line)
+            }
+        }
+        nav.addView(button("‹") { pageNo--; render(); scroll.scrollTo(0, 0) })
+        nav.addView(label)
+        nav.addView(button("›") { pageNo++; render(); scroll.scrollTo(0, 0) })
+        panel.addView(nav)
+        val actions = LinearLayout(this)
+        actions.addView(button("Retranscrire") { startTranscription(file) }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(button("Copier") {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Transcription", transcript!!.export("txt")))
+            Toast.makeText(this, "Transcription copiée", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(button("Exporter") {
+            val types = arrayOf("txt", "srt", "vtt")
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Exporter la transcription")
+                .setItems(types.map { it.uppercase(Locale.ROOT) }.toTypedArray()) { _, i ->
+                    val ext = types[i]
+                    pendingTranscriptExport = transcript!!.export(ext)
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        type = "text/plain"
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        putExtra(Intent.EXTRA_TITLE, "${file.title}.$ext")
+                    }, 106)
+                }
+                .show()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.addView(actions)
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { pageNo = 0; render() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        modes.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { render() }
+        }
+        render()
+        transcriptTick = { pos ->
+            tick(pos)
+            if (dialog.isShowing && modes.selectedItemPosition == 0) {
+                val t = transcript!!
+                val idx = t.segments.binarySearchBy(pos.toLong()) { it.start }
+                    .let { if (it < 0) -it - 2 else it }
+                    .takeIf { it >= 0 && pos < t.segments[it].end } ?: -1
+                if (idx != active) {
+                    views[active]?.apply { setTextColor(colors[0]); setBackgroundColor(android.graphics.Color.TRANSPARENT) }
+                    active = idx
+                    if (idx >= 0 && search.text.isEmpty() && media.isPlaying && idx != lastFollow) {
+                        val p = idx / perPage
+                        if (p != pageNo) { pageNo = p; render() }
+                        views[idx]?.let { scroll.smoothScrollTo(0, it.top) }
+                        lastFollow = idx
+                    }
+                    views[idx]?.apply { setTextColor(accent); setBackgroundColor(surface) }
+                }
+            }
+        }
+    }
+    private fun chooseMetadataFolder() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Sauvegarde indépendante de SQLite")
+            .setMessage("Sélectionne Music/Convertisseur (ou un dossier de sauvegarde dédié). Si une sauvegarde existe dans ce dossier, elle sera restaurée avant activation. Les fichiers JSON contiennent tes notes et transcriptions en clair.")
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Choisir") { _, _ ->
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }, 105)
+            }
+            .show()
+    }
+    private fun discoverAudio() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            if (!prefs.getBoolean("media_permission_asked", false)) {
+                prefs.edit().putBoolean("media_permission_asked", true).apply()
+                requestPermissions(arrayOf(permission), 23)
+            }
+            return
+        }
+        if (discoveryRunning || android.os.SystemClock.elapsedRealtime() - lastDiscovery < 3000) return
+        discoveryRunning = true
+        lastDiscovery = android.os.SystemClock.elapsedRealtime()
+        val app = applicationContext
+        Thread({
+            try {
+                val found = AudioStorage.unindexed(app)
+                if (found.isNotEmpty()) {
+                    val left = java.util.concurrent.atomic.AtomicInteger(found.size)
+                    android.media.MediaScannerConnection.scanFile(app, found.toTypedArray(), null) { _, _ ->
+                        if (left.decrementAndGet() == 0) runOnUiThread {
+                            discoveryRunning = false
+                            lastDiscovery = android.os.SystemClock.elapsedRealtime()
+                        }
+                    }
+                } else {
+                    runOnUiThread { discoveryRunning = false }
+                }
+            } catch (_: Exception) {
+                runOnUiThread { discoveryRunning = false }
+            }
+        }, "audio-discovery").start()
+    }
+    private var discoveryRunning = false
+    private var lastDiscovery = -10000L
     private var pendingExport: AudioStorage.Recording? = null
     @Deprecated("Document export result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 106) {
+            val value = pendingTranscriptExport
+            pendingTranscriptExport = null
+            if (resultCode == RESULT_OK && value != null) {
+                val uri = data?.data ?: return
+                Thread {
+                    val r = runCatching { requireNotNull(contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(value) } }
+                    runOnUiThread { Toast.makeText(this, if (r.isSuccess) "Transcription exportée" else "Export impossible", Toast.LENGTH_LONG).show() }
+                }.start()
+            }
+            return
+        }
+        if (requestCode == 105 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(uri, data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                DurableMetadata.connect(this, uri) { r ->
+                    runOnUiThread {
+                        if (!isDestroyed) {
+                            Toast.makeText(this, if (r.isSuccess) if (r.getOrNull() == true) "Métadonnées restaurées" else "Sauvegarde activée" else "Échec : ${r.exceptionOrNull()?.localizedMessage}", Toast.LENGTH_LONG).show()
+                            showAudioSettings()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                showWhisperError(e)
+            }
+            return
+        }
         if(requestCode in 103..104 && resultCode==RESULT_OK) {
             val uri=data?.data ?: return
             Thread {
