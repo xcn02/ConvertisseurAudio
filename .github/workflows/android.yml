@@ -43,7 +43,7 @@ jobs:
           "$BT/apksigner" verify --verbose signed/Convertisseur-v0.11.1-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Convertisseur-v0.11.1-arm64-${{ github.run_number }}
+          name: Convertisseur-v0.12-arm64-${{ github.run_number }}
           path: signed/Convertisseur-v0.11.1-arm64.apk
           if-no-files-found: error
       - name: Cleanup
