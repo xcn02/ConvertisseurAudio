@@ -1,0 +1,6 @@
+{
+  "name": "Convertisseur",
+  "description": "Convertisseur d'unités avec enregistreur audio discret, traitement vocal et transcription.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

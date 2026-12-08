@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Convertisseur</string>
+    <string name="accessibility_volume_description">Permet de lancer ou d’arrêter l’enregistreur avec les boutons de volume sans ouvrir l’application lorsque les options rapides sont activées.</string>
+</resources>
